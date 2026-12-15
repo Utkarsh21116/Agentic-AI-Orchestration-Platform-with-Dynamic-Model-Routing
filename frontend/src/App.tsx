@@ -13,7 +13,7 @@ import {
   User,
   X,
 } from "lucide-react";
-import { ApiError, fetchFiles, fetchHealth, sendChat, uploadFile } from "./api/client";
+import { ApiError, fetchFiles, sendChat, uploadFile } from "./api/client";
 import { AgentInspector } from "./components/AgentInspector";
 import { DocumentCards } from "./components/DocumentCards";
 import { KnowledgeModal } from "./components/KnowledgeModal";
@@ -23,7 +23,6 @@ import type {
   ChatMessage,
   ChatSession,
   FilesResponse,
-  HealthResponse,
 } from "./types";
 
 const SESSIONS_KEY = "agentic_chatbot_sessions_v1";
@@ -109,8 +108,6 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [healthError, setHealthError] = useState(false);
   const [files, setFiles] = useState<FilesResponse | null>(null);
   const [filesLoading, setFilesLoading] = useState(false);
 
@@ -148,12 +145,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchHealth()
-      .then((data) => {
-        setHealth(data);
-        setHealthError(false);
-      })
-      .catch(() => setHealthError(true));
     void refreshFiles();
   }, [refreshFiles]);
 
@@ -360,32 +351,6 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
-                healthError
-                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300"
-                  : health && !health.api_key_configured
-                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                    : "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  healthError
-                    ? "bg-rose-500"
-                    : health && !health.api_key_configured
-                      ? "bg-amber-500"
-                      : "bg-emerald-500"
-                }`}
-              />
-              {healthError
-                ? "Backend Offline"
-                : health && !health.api_key_configured
-                  ? "API Key Missing"
-                  : "Gemini Connected"}
-            </span>
-          </div>
         </header>
 
         {/* Chat area */}
