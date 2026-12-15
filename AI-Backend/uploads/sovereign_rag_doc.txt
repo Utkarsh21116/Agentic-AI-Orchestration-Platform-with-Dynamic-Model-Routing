@@ -1,0 +1,2 @@
+Sovereign AI Architecture:
+The system uses local Qwen 2.5 and FAISS vector database for completely private on-premise operation without external cloud dependencies.

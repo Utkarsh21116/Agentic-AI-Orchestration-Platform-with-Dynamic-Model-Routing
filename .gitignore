@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+**/tempCodeRunnerFile.py
+AI-Backend/sample_files/
+AI-Backend/output/
+AI-Backend/outputs/
+AI-Backend/data/checkpoints.db*
+AI-Backend/vector_db/
