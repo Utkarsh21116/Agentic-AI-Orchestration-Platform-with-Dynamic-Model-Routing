@@ -21,10 +21,6 @@ def analyze_image(image_path: str, question: str) -> str:
         if not path.is_file():
             return f"Not a file: {image_path}"
 
-        image_data = base64.b64encode(
-            path.read_bytes()
-        ).decode("utf-8")
-
         extension = path.suffix.lower()
 
         mime_types = {
@@ -34,7 +30,17 @@ def analyze_image(image_path: str, question: str) -> str:
             ".webp": "image/webp"
         }
 
-        mime_type = mime_types.get(extension, "image/png")
+        if extension not in mime_types:
+            return (
+                f"Unsupported image format '{extension}'. "
+                f"Supported formats: {', '.join(sorted(mime_types))}."
+            )
+
+        mime_type = mime_types[extension]
+
+        image_data = base64.b64encode(
+            path.read_bytes()
+        ).decode("utf-8")
 
         vision_model = get_model("vision_model")
 

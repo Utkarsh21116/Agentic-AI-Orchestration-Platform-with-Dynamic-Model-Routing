@@ -1,158 +1,113 @@
 # AI Agentic Chatbot
 
-An intelligent, multi-step **AI Agentic Chatbot** built with **LangGraph**, **LangChain**, **Google Gemini API**, and **FAISS RAG**. The assistant analyzes each user request, dynamically routes it to the appropriate Gemini model (general, coding, reasoning, or vision), executes local tools (document generation, dataset analysis, knowledge-base indexing/retrieval, image understanding, calculations), verifies its own output before responding, and persists conversation state in SQLite.
+A full-stack, multi-step **AI Agentic Chatbot** built with **LangGraph**, **LangChain**, **Google Gemini API**, **FAISS RAG**, **FastAPI**, and a **React + TypeScript + Tailwind CSS** web interface.
+
+The assistant analyzes each incoming prompt, routes it to the best-fit Gemini model (general, coding, reasoning, or vision) with automatic transient-error fallback, executes local tools (document creation, dataset analysis, RAG indexing/retrieval, image analysis, calculations), verifies its own response before replying, and exposes live agent telemetry in the UI.
 
 ---
 
 ## Key Capabilities
 
-- **Automated Query Analysis**: Classifies incoming requests (`task_type`, `needs_rag`, `needs_vision`, `needs_tools`, `output_format`, and `complexity`) using structured Pydantic parsing (`QueryAnalysis`).
-- **Dynamic Model Routing with Automatic Fallback**:
-  - Routes general tasks to `gemini-3.5-flash-lite` for fast responses.
-  - Routes `coding`, high-`complexity` reasoning, and `vision` tasks to `gemini-3.8-flash`.
-  - Automatically falls back between `gemini-3.8-flash` and `gemini-3.5-flash-lite` on transient API errors (`GoogleAPIError`, `ServerError`, timeouts, or connection errors).
-- **Tool-Calling Agent**: Executes local file, data, RAG, math, and document-creation tools via LangChain's `create_agent`.
-- **Self-Verification & Regeneration Loop**: Evaluates generated responses (`PASS` / `FAIL`) against the user's request and automatically regenerates (up to 2 verification attempts for text/tool workflows) when verification fails.
-- **Vision Analysis**: Inspects local images (`.jpg`, `.jpeg`, `.png`, `.webp`) via multimodal Gemini input when vision is required.
-- **Persistent Conversation Memory**: Stores LangGraph thread checkpoints in SQLite (`AI-Backend/data/checkpoints.db`).
-- **Local FAISS RAG Knowledge Base**: Indexes `.txt`, `.pdf`, `.docx`, `.pptx`, and `.xlsx` documents into a persistent local FAISS vector store (`vector_db/faiss_index`) using Gemini embeddings (`gemini-embedding-001`, 768 dimensions).
+- **React + TypeScript + Tailwind Web UI**:
+  - Multi-conversation sidebar (`localStorage` + backend SQLite `thread_id`), Dark/Light theme, and 1-click demo prompt cards.
+  - **Agentic Pipeline Inspector**: Collapsible per-message telemetry showing verification status (`PASS`/`UNVERIFIED`), routed model role & model ID, query analysis flags, and tools executed.
+  - **Interactive Document Download Cards**: Direct download badges for agent-generated `.pdf`, `.docx`, `.xlsx`, and `.pptx` files.
+  - **Knowledge Base & File Manager**: Drag-and-drop uploads, FAISS vector indexing, and sample/uploaded file attachment.
+  - **Rich Markdown & Code Blocks**: GFM tables/lists and syntax-styled code blocks with 1-click Copy.
+- **FastAPI REST API & Public Guardrails**:
+  - Async-safe LangGraph execution (`anyio.to_thread.run_sync`), per-IP sliding-window rate limiting (`RATE_LIMIT_REQUESTS`), upload size/extension validation, and path-traversal protection.
+- **LangGraph Orchestration & Self-Verification**:
+  - `analyze` → `route` → `vision` / `generate` → `verify` → `regenerate` (up to 2 attempts).
+  - Automatic fallback between `gemini-3.5-flash-lite` and `gemini-3.8-flash` on transient `503`/rate-limit/connection errors.
+  - Persistent SQLite conversation checkpointing (`AI-Backend/data/checkpoints.db`).
 
 ---
 
-## Architecture & Workflow
+## Architecture
 
 ```text
-User Query (+ optional file_path)
+React + TypeScript UI (frontend/)
+        │  REST /api/*
+        ▼
+FastAPI Server (AI-Backend/api/)
         │
         ▼
-  [1. analyze]   ── QueryAnalysis via general_model + PydanticOutputParser
-        │
-        ▼
-  [2. route]     ── Selects vision_model / coding_model / reasoning_model / general_model
-        │
-        ├──(needs_vision)──► [3a. vision]   ── analyze_image (multimodal Gemini)
-        │
-        └──(text / tools)──► [3b. generate] ── Tool-calling LangChain agent + SQLite history
-                                   │
-                                   ▼
-                             [4. verify]    ── Checks accuracy, format, and completeness
-                                   │
-                    ┌──────────────┴──────────────┐
-                    ▼                             ▼
-              PASS / max attempts           FAIL (non-vision)
-                    │                             │
-                    ▼                             ▼
-                 [END]                     [5. regenerate] ──► back to [4. verify]
+LangGraph StateGraph (AI-Backend/orchestration/orchestrator.py)
+  [analyze] ──► [route] ──┬──(image)──► [vision]   ──► [verify]
+                          └──(text)───► [generate] ──► [verify] ──► [END]
+                                                          ▲            │
+                                                          └[regenerate]┘
 ```
 
 ---
 
-## Available Agent Tools
+## API Endpoints
 
-| Tool | Module | Description |
+| Endpoint | Method | Description |
 | :--- | :--- | :--- |
-| `calculator` | `AI-Backend/tools/calculator.py` | Evaluates basic mathematical expressions. |
-| `read_text_file` | `AI-Backend/tools/file_tools.py` | Reads and returns contents of local UTF-8 text files. |
-| `analyze_dataset` | `AI-Backend/tools/data_tools.py` | Analyzes `.csv`, `.xlsx`, and `.xls` datasets (columns, row count, missing values, summary stats, shape). |
-| `index_document` | `AI-Backend/tools/index_tool.py` | Splits (500-char chunks, 50 overlap) and indexes `.txt`, `.pdf`, `.docx`, `.pptx`, and `.xlsx` files into FAISS. |
-| `search_knowledge_base` | `AI-Backend/tools/rag_tool.py` | Performs similarity search (`k=4`) against the local FAISS vector store. |
-| `create_docx` | `AI-Backend/tools/document_tool.py` | Generates Word (`.docx`) documents in `AI-Backend/output/`. |
-| `create_excel` | `AI-Backend/tools/excel_tool.py` | Generates Excel (`.xlsx`) workbooks from `\|`-delimited rows in `AI-Backend/output/`. |
-| `create_pptx` | `AI-Backend/tools/pptx_tool.py` | Generates PowerPoint (`.pptx`) slides in `AI-Backend/output/`. |
-| `create_pdf` | `AI-Backend/tools/pdf_tool.py` | Generates PDF (`.pdf`) documents via ReportLab in `AI-Backend/output/`. |
-| `analyze_image` | `AI-Backend/tools/image_tool.py` | Analyzes local images using `vision_model` (invoked by `vision_node`). |
+| `/` | `GET` | Serves the built React SPA (`AI-Backend/frontend_dist/`) |
+| `/api/health` | `GET` | Server health and Gemini API configuration status |
+| `/api/chat` | `POST` | Runs an agentic workflow turn and returns response + telemetry |
+| `/api/upload` | `POST` | Uploads a file (`?index=true` also indexes documents into FAISS) |
+| `/api/index` | `POST` | Indexes an existing uploaded/sample document into FAISS |
+| `/api/files` | `GET` | Lists generated outputs, uploads, and sample files |
+| `/api/download/{filename}` | `GET` | Securely downloads a generated document from `AI-Backend/outputs/` |
 
 ---
 
-## Project Structure
-
-```text
-.
-├── .env                          # Local API keys (git-ignored)
-├── .env.example                  # Template for environment variables
-├── .gitignore
-├── README.md
-├── venv/                         # Python virtual environment
-└── AI-Backend/
-    ├── main.py                   # CLI entry point
-    ├── requirements.txt          # Python dependencies
-    ├── agents/
-    │   └── agent.py              # Tool-calling agent builder & system prompt
-    ├── data/
-    │   └── checkpoints.db        # SQLite conversation state checkpointer
-    ├── model_routing/
-    │   ├── model_config.py       # Gemini role mappings, fallbacks, embedding model
-    │   ├── model_manager.py      # .env loader, API key validation, ChatGoogleGenerativeAI factory
-    │   └── model_router.py       # Task-to-model-role routing logic
-    ├── orchestration/
-    │   └── orchestrator.py       # LangGraph StateGraph & nodes
-    ├── prompts/
-    │   └── query_analyzer.txt    # Prompt template for query classification
-    ├── query_analysis/
-    │   └── query_analyzer.py     # Structured query analyzer
-    ├── rag/
-    │   ├── embeddings.py         # GoogleGenerativeAIEmbeddings (768-dim)
-    │   ├── ingestion.py          # Multi-format document loader & splitter
-    │   ├── retriever.py          # FAISS index loader & similarity search
-    │   └── vector_store.py       # FAISS index creation helper
-    ├── tools/
-    │   ├── tool_registry.py      # Registered agent tools list
-    │   ├── calculator.py
-    │   ├── data_tools.py
-    │   ├── document_tool.py
-    │   ├── excel_tool.py
-    │   ├── file_tools.py
-    │   ├── image_tool.py
-    │   ├── index_tool.py
-    │   ├── path_utils.py
-    │   ├── pdf_tool.py
-    │   ├── pptx_tool.py
-    │   └── rag_tool.py
-    ├── uploads/                  # Sample / uploaded documents
-    ├── vector_db/
-    │   └── faiss_index/          # Persisted FAISS vector index
-    └── verification/
-        └── verifier.py           # Response verification component
-```
-
----
-
-## Getting Started
+## Local Setup
 
 ### 1. Prerequisites
-- **Python 3.10+** (project virtual environment configured in `venv/`)
+- **Python 3.10+**
+- **Node.js 20+** (for building or developing the React UI)
 - A **Google Gemini API Key** from [Google AI Studio](https://aistudio.google.com/apikey)
 
-### 2. Install Dependencies (if setting up a fresh environment)
+### 2. Backend & Environment Configuration
 ```powershell
 python -m venv venv
 .\venv\Scripts\python.exe -m pip install -r AI-Backend\requirements.txt
-.\venv\Scripts\python.exe -m pip install langchain-google-genai
+copy .env.example .env
 ```
-
-### 3. Configure Your API Key
-Copy `.env.example` to `.env` in the project root (if `.env` does not already exist) and set your key:
+Edit `.env` in the project root and set `GOOGLE_API_KEY`:
 ```env
 GOOGLE_API_KEY=your_actual_gemini_api_key
 ```
-`model_manager.py` automatically loads `.env` from either the project root or `AI-Backend/` (accepting `GOOGLE_API_KEY` or `GEMINI_API_KEY`).
 
-### 4. Run the Chatbot
-Run from inside `AI-Backend/` so the relative `vector_db/faiss_index` path resolves to `AI-Backend/vector_db/faiss_index`:
+### 3. Build the Frontend & Run the Web App
 ```powershell
-cd AI-Backend
-..\venv\Scripts\python.exe main.py
-```
+npm --prefix frontend install
+npm --prefix frontend run build
 
-At the interactive prompt, enter your task and optionally a local file path (or press `Enter` to skip), and type `exit` or `quit` to stop:
-```text
-Enter your task: Summarize the sales data and create a PDF report
-Enter file path (press Enter if no file): sample_files\students.csv
+cd AI-Backend
+..\venv\Scripts\python.exe -m uvicorn api.app:app --reload
+```
+Open **`http://127.0.0.1:8000`** (interactive API docs at `http://127.0.0.1:8000/docs`).
+
+- **Frontend hot-reload (optional during development)**: Run `npm --prefix frontend run dev` (`http://localhost:5173`, proxied to `:8000`).
+- **CLI mode**: Run `.\venv\Scripts\python.exe AI-Backend\main.py`.
+
+---
+
+## Automated Tests
+
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s "AI-Backend\tests" -p "test_*.py" -v
+npm --prefix frontend run build
 ```
 
 ---
 
-## Configuration Notes
+## Deployment
 
-- **Model Customization**: Edit `MODEL_CONFIG`, `FALLBACK_MODELS`, and `EMBEDDING_MODEL` in `AI-Backend/model_routing/model_config.py`.
-- **Re-indexing Existing Vector DB**: `embeddings.py` uses `gemini-embedding-001` (`output_dimensionality=768`). If `AI-Backend/vector_db/faiss_index` contains vectors indexed previously with another embedding model, re-index your documents via `index_document` so query and document embeddings match.
+The repository includes a multi-stage [Dockerfile](Dockerfile) (Node 22 frontend build + Python 3.12 FastAPI runtime) and [render.yaml](render.yaml).
+
+### Option A: Render (GitHub Auto-Deploy)
+1. Push this repository to GitHub.
+2. In [Render](https://dashboard.render.com), click **New + → Blueprint** (or **Web Service** → select your repo with **Docker** runtime).
+3. Add environment variable `GOOGLE_API_KEY` (secret) in the Render dashboard.
+4. Deploy—Render builds the `Dockerfile`, checks `/api/health`, and gives you a live `https://*.onrender.com` URL.
+
+### Option B: Hugging Face Spaces (Docker Space)
+1. Create a new **Docker** Space at [huggingface.co/new-space](https://huggingface.co/new-space).
+2. Add `GOOGLE_API_KEY` under **Settings → Variables and secrets** and set `PORT=8000` (or set `app_port: 8000` in the Space `README.md` metadata).
+3. Push your repository to the Space remote.

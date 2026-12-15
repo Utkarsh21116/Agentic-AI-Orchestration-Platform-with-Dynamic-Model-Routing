@@ -1,14 +1,27 @@
-from pathlib import Path
-
 from openpyxl import Workbook
 from langchain_core.tools import tool
+
+from tools.path_utils import resolve_output_filepath
+
+
+def _parse_excel_cell(value: str):
+    """Convert numeric strings cleanly while keeping text intact."""
+    stripped = value.strip()
+    if not stripped:
+        return ""
+    try:
+        if "." not in stripped:
+            return int(stripped)
+        return float(stripped)
+    except ValueError:
+        return stripped
 
 
 @tool
 def create_excel(title: str, content: str, output_path: str = "") -> str:
     """
     Create an Excel workbook from the provided content.
-    Files are automatically saved directly into 'AI-Backend/output'.
+    Files are automatically saved directly into 'AI-Backend/outputs'.
     Do NOT ask the user for a path. The output_path parameter is optional.
 
     Content should contain one row per line, with columns separated by '|'.
@@ -20,13 +33,7 @@ def create_excel(title: str, content: str, output_path: str = "") -> str:
     """
 
     try:
-        output_dir = Path(__file__).resolve().parent.parent / "output"
-        filename = Path(output_path).name if output_path else Path(title).name
-        path = Path(filename or "document")
-        if path.suffix.lower() != ".xlsx":
-            path = path.with_suffix(".xlsx")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        path = output_dir / path.name
+        path = resolve_output_filepath(output_path, title, ".xlsx")
 
         workbook = Workbook()
         sheet = workbook.active
@@ -34,18 +41,23 @@ def create_excel(title: str, content: str, output_path: str = "") -> str:
 
         sheet["A1"] = title
 
-        rows = content.strip().split("\n")
+        rows = [row.strip() for row in content.strip().split("\n") if row.strip()]
 
-        for row_number, row in enumerate(rows, start=2):
-
-            columns = [value.strip() for value in row.split("|")]
+        row_number = 2
+        for row in rows:
+            trimmed = row.strip("|")
+            columns = [value.strip() for value in trimmed.split("|")]
+            # Skip markdown separator rows like | --- | --- |
+            if columns and all(col and set(col) <= {"-", ":"} for col in columns):
+                continue
 
             for column_number, value in enumerate(columns, start=1):
                 sheet.cell(
                     row=row_number,
                     column=column_number,
-                    value=value
+                    value=_parse_excel_cell(value)
                 )
+            row_number += 1
 
         workbook.save(path)
 

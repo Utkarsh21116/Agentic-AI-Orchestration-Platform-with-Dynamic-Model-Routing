@@ -1,25 +1,19 @@
-from pathlib import Path
-
 from docx import Document
 from langchain_core.tools import tool
+
+from tools.path_utils import resolve_output_filepath
 
 
 @tool
 def create_docx(title: str, content: str, output_path: str = "") -> str:
     """
     Create a DOCX document locally with a title and text content.
-    Files are automatically saved directly into 'AI-Backend/output'.
+    Files are automatically saved directly into 'AI-Backend/outputs'.
     Do NOT ask the user for a path. The output_path parameter is optional.
     """
 
     try:
-        output_dir = Path(__file__).resolve().parent.parent / "output"
-        filename = Path(output_path).name if output_path else Path(title).name
-        path = Path(filename or "document")
-        if path.suffix.lower() != ".docx":
-            path = path.with_suffix(".docx")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        path = output_dir / path.name
+        path = resolve_output_filepath(output_path, title, ".docx")
 
         document = Document()
 

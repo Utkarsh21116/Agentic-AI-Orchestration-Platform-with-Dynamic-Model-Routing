@@ -34,11 +34,19 @@ def load_prompt():
         return file.read()
 
 
-def analyze_query(query):
+def analyze_query(query: str, file_path: str = ""):
 
     prompt = load_prompt()
+    query_context = query
+    if file_path:
+        path = Path(file_path)
+        query_context = (
+            f"{query}\n\n"
+            f"Attached file: {path.name} (extension: {path.suffix.lower() or 'none'})"
+        )
+
     formatted_prompt = (
-        f"{prompt.format(query=query)}\n\n"
+        f"{prompt.format(query=query_context)}\n\n"
         f"{parser.get_format_instructions()}"
     )
 

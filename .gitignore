@@ -9,3 +9,6 @@ AI-Backend/output/
 AI-Backend/outputs/
 AI-Backend/data/checkpoints.db*
 AI-Backend/vector_db/
+frontend/node_modules/
+AI-Backend/frontend_dist/
+*.tsbuildinfo

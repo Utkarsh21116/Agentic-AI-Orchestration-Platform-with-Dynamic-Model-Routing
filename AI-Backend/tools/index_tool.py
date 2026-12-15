@@ -5,10 +5,8 @@ from langchain_core.tools import tool
 from rag.ingestion import load_and_split
 from rag.embeddings import get_embedding_model
 from rag.retriever import get_vector_store
+from tools.path_utils import VECTOR_DB_PATH
 from langchain_community.vectorstores import FAISS
-
-
-VECTOR_DB_PATH = Path("vector_db/faiss_index")
 
 
 @tool

@@ -1,27 +1,23 @@
-from pathlib import Path
+from xml.sax.saxutils import escape
 
 from reportlab.lib.pagesizes import A4
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 from reportlab.lib.styles import getSampleStyleSheet
 from langchain_core.tools import tool
 
+from tools.path_utils import resolve_output_filepath
+
 
 @tool
 def create_pdf(title: str, content: str, output_path: str = "") -> str:
     """
     Create a PDF document locally with a title and text content.
-    Files are automatically saved directly into 'AI-Backend/output'.
+    Files are automatically saved directly into 'AI-Backend/outputs'.
     Do NOT ask the user for a path. The output_path parameter is optional.
     """
 
     try:
-        output_dir = Path(__file__).resolve().parent.parent / "output"
-        filename = Path(output_path).name if output_path else Path(title).name
-        path = Path(filename or "document")
-        if path.suffix.lower() != ".pdf":
-            path = path.with_suffix(".pdf")
-        output_dir.mkdir(parents=True, exist_ok=True)
-        path = output_dir / path.name
+        path = resolve_output_filepath(output_path, title, ".pdf")
 
         document = SimpleDocTemplate(
             str(path),
@@ -33,7 +29,7 @@ def create_pdf(title: str, content: str, output_path: str = "") -> str:
         elements = []
 
         elements.append(
-            Paragraph(title, styles["Title"])
+            Paragraph(escape(title), styles["Title"])
         )
 
         elements.append(Spacer(1, 20))
@@ -42,7 +38,7 @@ def create_pdf(title: str, content: str, output_path: str = "") -> str:
             if paragraph.strip():
                 elements.append(
                     Paragraph(
-                        paragraph.strip(),
+                        escape(paragraph.strip()),
                         styles["BodyText"]
                     )
                 )

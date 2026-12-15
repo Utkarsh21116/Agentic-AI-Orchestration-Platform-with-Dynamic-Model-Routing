@@ -1,11 +1,7 @@
-from pathlib import Path
-
 from langchain_community.vectorstores import FAISS
 
 from rag.embeddings import get_embedding_model
-
-
-VECTOR_DB_PATH = Path("vector_db/faiss_index")
+from tools.path_utils import VECTOR_DB_PATH
 
 
 def get_vector_store():

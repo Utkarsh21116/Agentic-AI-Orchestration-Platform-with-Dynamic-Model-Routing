@@ -1,6 +1,13 @@
-from typing import TypedDict
+import atexit
+from pathlib import Path
+import sqlite3
+from typing import Annotated, TypedDict
 
-from langchain_core.tools import tool
+from langchain_core.messages import BaseMessage, ToolMessage
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import StateGraph
+from langgraph.graph.message import add_messages
+
 from query_analysis.query_analyzer import QueryAnalysis, analyze_query
 from model_routing.model_router import route_model
 from model_routing.model_config import MODEL_CONFIG
@@ -9,15 +16,40 @@ from agents.agent import build_agent
 from tools.image_tool import analyze_image
 from verification.verifier import verify_response
 
-from pathlib import Path
-import sqlite3
-from langgraph.checkpoint.sqlite import SqliteSaver
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 
-from typing import Annotated
-from langgraph.graph.message import add_messages
-from langchain_core.messages import BaseMessage, ToolMessage
 
-from langgraph.graph import StateGraph
+def _format_user_query(query: str, file_path: str = "") -> str:
+    """Include attached file instructions when a local file path is provided."""
+    if not file_path:
+        return query
+    return (
+        f"User task:\n{query}\n\n"
+        f"Attached local file_path:\n{file_path}\n"
+        "The file path is provided; use this to work with the file.\n"
+        "Use the appropriate available tool to work with this file."
+    )
+
+
+def _extract_created_files(messages: list[BaseMessage]) -> list[str]:
+    """Collect document file paths returned by document-creation tools."""
+    created_files = []
+    for msg in messages:
+        if isinstance(msg, ToolMessage) and isinstance(msg.content, str):
+            if msg.content.startswith("DOCUMENT_CREATED:"):
+                created_files.append(msg.content.split(":", 1)[1])
+    return created_files
+
+
+def _extract_tools_used(messages: list[BaseMessage]) -> list[str]:
+    """Collect unique tool names executed during the agent run in order."""
+    seen = set()
+    tools_used = []
+    for msg in messages:
+        if isinstance(msg, ToolMessage) and msg.name and msg.name not in seen:
+            seen.add(msg.name)
+            tools_used.append(msg.name)
+    return tools_used
 
 
 class AgentState(TypedDict):
@@ -33,14 +65,25 @@ class AgentState(TypedDict):
     verification_attempts: int
     messages: Annotated[list[BaseMessage], add_messages]
     created_files: list[str]
+    tools_used: list[str]
 
 
 def analysis_node(state: AgentState):
 
-    analysis = analyze_query(state["query"])
+    file_path = state.get("file_path", "")
+    analysis = analyze_query(state["query"], file_path)
+    analysis_dict = analysis.model_dump()
+
+    if file_path:
+        ext = Path(file_path).suffix.lower()
+        if ext in IMAGE_EXTENSIONS:
+            analysis_dict["needs_vision"] = True
+        else:
+            # Vision node only supports raster images; route other files to tool agent.
+            analysis_dict["needs_vision"] = False
 
     return {
-        "analysis": analysis.model_dump()
+        "analysis": analysis_dict
     }
 
 
@@ -58,36 +101,21 @@ def routing_node(state: AgentState):
 def model_node(state: AgentState):
 
     agent = build_agent(state["model_name"])
-
-    query = state["query"]
-
-    if state["file_path"]:
-            query = f"""
-            User task:
-            {state["query"]}
-    
-            Attached local file_path:
-            {state["file_path"]}
-            The file path is provided use this to work with the file.
-            Use the appropriate available tool to work with this file.
-            """
+    query = _format_user_query(state["query"], state.get("file_path", ""))
 
     result = agent.invoke({
-        "messages": state["messages"] + [{"role": "user", "content": query}]
+        "messages": state.get("messages", []) + [{"role": "user", "content": query}]
     })
 
-    created_files = []
-    for msg in result["messages"]:
-        if isinstance(msg, ToolMessage) and isinstance(msg.content, str):
-            if msg.content.startswith("DOCUMENT_CREATED:"):
-                created_files.append(msg.content.split(":", 1)[1])
-
+    created_files = _extract_created_files(result["messages"])
+    tools_used = _extract_tools_used(result["messages"])
     response = str(result["messages"][-1].text)
 
     return {
         "messages": [result["messages"][-1]],
         "response": response,
-        "created_files": created_files
+        "created_files": created_files,
+        "tools_used": tools_used
     }
 
 def vision_node(state: AgentState):
@@ -97,7 +125,8 @@ def vision_node(state: AgentState):
     if not file_path:
         return {
             "response": "No image file was provided.",
-            "created_files": []
+            "created_files": [],
+            "tools_used": []
         }
 
     result = analyze_image.invoke({
@@ -107,7 +136,8 @@ def vision_node(state: AgentState):
 
     return {
         "response": result,
-        "created_files": []
+        "created_files": [],
+        "tools_used": ["analyze_image"]
     }
 
 def verification_node(state: AgentState):
@@ -120,7 +150,7 @@ def verification_node(state: AgentState):
         state["response"]
     )
 
-    print(state["created_files"])
+    print(state.get("created_files", []))
 
     attempts = state.get("verification_attempts", 0) + 1
 
@@ -134,12 +164,12 @@ def verification_node(state: AgentState):
 def regeneration_node(state: AgentState):
 
     agent = build_agent(state["model_name"])
+    request_context = _format_user_query(state["query"], state.get("file_path", ""))
 
     prompt = f"""
 The previous response did not pass verification.
 
-User request:
-{state["query"]}
+{request_context}
 
 Previous response:
 {state["response"]}
@@ -152,7 +182,7 @@ Do not mention the verification process in your answer.
 """
 
     result = agent.invoke({
-        "messages": [
+        "messages": state.get("messages", []) + [
             {
                 "role": "user",
                 "content": prompt
@@ -160,10 +190,15 @@ Do not mention the verification process in your answer.
         ]
     })
 
+    created_files = _extract_created_files(result["messages"])
+    tools_used = _extract_tools_used(result["messages"])
     response = str(result["messages"][-1].text)
 
     return {
-        "response": response
+        "messages": [result["messages"][-1]],
+        "response": response,
+        "created_files": created_files or state.get("created_files", []),
+        "tools_used": tools_used or state.get("tools_used", [])
     }
 
 def build_graph():
@@ -230,6 +265,7 @@ def build_graph():
         str(db_path),
         check_same_thread=False
     )
+    atexit.register(connection.close)
 
     checkpointer = SqliteSaver(connection)
 
